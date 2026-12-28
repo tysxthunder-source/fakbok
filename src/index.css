@@ -1,0 +1,143 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Anuphan", system-ui, -apple-system, sans-serif;
+  --font-sans: "IBM Plex Sans Thai", "Anuphan", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+
+  /* Modern Editorial / Neo-Brutalism — Crisp White & Blue System */
+  --color-canvas: #F5F8FF;
+  --color-surface: #FFFFFF;
+  --color-surface-muted: #EAF0FE;
+  --color-line: #0B1B3B;
+  --color-line-soft: #C2D2F2;
+  --color-line-strong: #0047FF;
+  --color-ink: #0B1B3B;
+  --color-ink-muted: #2F4570;
+  --color-ink-subtle: #4E6490;
+  --color-cobalt: #0047FF;
+  --color-cobalt-hover: #0035C7;
+  --color-cobalt-soft: #E5EDFF;
+  --color-cobalt-deep: #072266;
+  --color-rose: #C81E4A;
+  --color-rose-soft: #FFF0F3;
+}
+
+@layer base {
+  html,
+  body {
+    background-color: var(--color-canvas);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  h1,
+  h2,
+  h3,
+  h4 {
+    font-family: var(--font-display);
+  }
+
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible {
+    outline: 2px solid var(--color-cobalt);
+    outline-offset: 2px;
+  }
+}
+
+/* Neo-Brutalist crisp offset shadows (zero blur) */
+.shadow-brutal {
+  box-shadow: 5px 5px 0 0 #0B1B3B;
+}
+
+.shadow-brutal-sm {
+  box-shadow: 3px 3px 0 0 #0B1B3B;
+}
+
+.shadow-brutal-blue {
+  box-shadow: 6px 6px 0 0 #0047FF;
+}
+
+.shadow-brutal-blue-sm {
+  box-shadow: 3px 3px 0 0 #0047FF;
+}
+
+.shadow-brutal-lg {
+  box-shadow: 8px 8px 0 0 #0B1B3B;
+}
+
+/* Tactile Neo-Brutalist button press physics (compositor-friendly transform) */
+.brutal-btn {
+  transition:
+    transform 140ms cubic-bezier(0.16, 1, 0.3, 1),
+    box-shadow 140ms cubic-bezier(0.16, 1, 0.3, 1),
+    background-color 140ms ease,
+    color 140ms ease;
+}
+
+.brutal-btn:hover:not(:disabled) {
+  transform: translate(-1px, -1px);
+  box-shadow: 4px 4px 0 0 #0B1B3B;
+}
+
+.brutal-btn:active:not(:disabled) {
+  transform: translate(2px, 2px);
+  box-shadow: 1px 1px 0 0 #0B1B3B;
+}
+
+.brutal-btn-blue:hover:not(:disabled) {
+  transform: translate(-1px, -1px);
+  box-shadow: 4px 4px 0 0 #0047FF;
+}
+
+.brutal-btn-blue:active:not(:disabled) {
+  transform: translate(2px, 2px);
+  box-shadow: 1px 1px 0 0 #0047FF;
+}
+
+/* Subtle editorial blueprint dot surface used sparingly on canvas */
+.editorial-grid {
+  background-color: #FFFFFF;
+  background-image:
+    linear-gradient(to right, rgba(0, 71, 255, 0.055) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(0, 71, 255, 0.055) 1px, transparent 1px);
+  background-size: 40px 40px;
+}
+
+@keyframes note-arrive {
+  from {
+    opacity: 0;
+    transform: translateY(-10px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-note-arrive {
+  animation: note-arrive 240ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-note-arrive {
+    animation: none;
+  }
+
+  .brutal-btn,
+  .brutal-btn-blue {
+    transition: background-color 120ms ease, color 120ms ease;
+  }
+
+  .brutal-btn:hover:not(:disabled),
+  .brutal-btn:active:not(:disabled),
+  .brutal-btn-blue:hover:not(:disabled),
+  .brutal-btn-blue:active:not(:disabled) {
+    transform: none;
+  }
+}

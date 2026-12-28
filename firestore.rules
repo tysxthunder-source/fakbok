@@ -1,0 +1,391 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email == 'tysxthunder@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    // Canonical boards: school-wide (all), teachers (teachers), and 81 classrooms M.1-M.3 (1-14), M.4-M.6 (1-13)
+    function isValidRoomId(roomId) {
+      return roomId is string &&
+        roomId.size() >= 3 &&
+        roomId.size() <= 10 &&
+        roomId.matches('^(all|teachers|m[1-3]-([1-9]|1[0-4])|m[4-6]-([1-9]|1[0-3]))$');
+    }
+
+    function isValidGradeRoom(roomId, grade, roomNumber) {
+      return grade is int &&
+        roomNumber is int &&
+        (
+          (roomId == 'all' && grade == 0 && roomNumber == 0) ||
+          (roomId == 'teachers' && grade == 0 && roomNumber == 1) ||
+          (
+            grade >= 1 && grade <= 6 &&
+            roomNumber >= 1 &&
+            ((grade <= 3 && roomNumber <= 14) || (grade >= 4 && roomNumber <= 13)) &&
+            roomId == 'm' + string(grade) + '-' + string(roomNumber)
+          )
+        );
+    }
+
+    function isValidCategory(category) {
+      return category is string &&
+        category in ['whisper', 'crush', 'praise', 'study', 'funny', 'announce', 'market', 'find'];
+    }
+
+    function isValidAttachment(att, roomId, ownerUid) {
+      return att is map &&
+        att.keys().hasAll(['id', 'name', 'kind', 'contentType', 'size', 'url', 'storagePath']) &&
+        att.keys().hasOnly(['id', 'name', 'kind', 'contentType', 'size', 'url', 'storagePath']) &&
+        isValidId(att.id) &&
+        att.name is string && att.name.size() >= 1 && att.name.size() <= 100 &&
+        att.kind is string && att.kind in ['image', 'video', 'audio', 'file'] &&
+        att.contentType is string && att.contentType.size() >= 3 && att.contentType.size() <= 120 &&
+        att.size is int && att.size >= 1 && att.size <= 26214400 &&
+        att.url is string && att.url.size() >= 10 && att.url.size() <= 1000 &&
+        att.url.matches('^https://(firebasestorage\\.googleapis\\.com|storage\\.googleapis\\.com)/.*$') &&
+        att.storagePath is string &&
+        att.storagePath.size() >= 10 &&
+        att.storagePath.size() <= 240 &&
+        att.storagePath.matches('^attachments/' + roomId + '/' + ownerUid + '/[a-zA-Z0-9_\\-]+(\\.[a-z0-9]{1,8})?$');
+    }
+
+    function isValidAttachmentsList(data, roomId, ownerUid) {
+      return !('attachments' in data) || (
+        data.attachments is list &&
+        data.attachments.size() <= 3 &&
+        (data.attachments.size() < 1 || isValidAttachment(data.attachments[0], roomId, ownerUid)) &&
+        (data.attachments.size() < 2 || isValidAttachment(data.attachments[1], roomId, ownerUid)) &&
+        (data.attachments.size() < 3 || isValidAttachment(data.attachments[2], roomId, ownerUid))
+      );
+    }
+
+    // replyCount and attachments are optional on legacy message docs so existing notes stay readable and updatable
+    function isValidMessageShape(data, roomId, ownerUid) {
+      return data.keys().hasAll([
+          'roomId', 'grade', 'roomNumber', 'recipientName', 'message',
+          'category', 'isAnonymous', 'senderDisplay', 'senderGrade',
+          'senderRoom', 'senderUid', 'heartCount', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'roomId', 'grade', 'roomNumber', 'recipientName', 'message',
+          'category', 'isAnonymous', 'senderDisplay', 'senderGrade',
+          'senderRoom', 'senderUid', 'heartCount', 'replyCount', 'attachments', 'createdAt'
+        ]) &&
+        isValidRoomId(data.roomId) &&
+        data.roomId == roomId &&
+        isValidGradeRoom(data.roomId, data.grade, data.roomNumber) &&
+        data.recipientName is string && data.recipientName.size() >= 1 && data.recipientName.size() <= 60 &&
+        data.message is string && data.message.size() >= 1 && data.message.size() <= 400 &&
+        isValidCategory(data.category) &&
+        data.isAnonymous is bool &&
+        data.senderDisplay is string && data.senderDisplay.size() >= 1 && data.senderDisplay.size() <= 60 &&
+        data.senderGrade is int && data.senderGrade >= 0 && data.senderGrade <= 6 &&
+        data.senderRoom is int && data.senderRoom >= 0 && data.senderRoom <= 14 &&
+        isValidId(data.senderUid) &&
+        data.heartCount is int && data.heartCount >= 0 &&
+        (!('replyCount' in data) || (data.replyCount is int && data.replyCount >= 0)) &&
+        isValidAttachmentsList(data, roomId, ownerUid) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidReplyShape(data, roomId, messageId) {
+      return data.keys().hasAll([
+          'roomId', 'messageId', 'message', 'isAnonymous',
+          'senderDisplay', 'senderGrade', 'senderRoom', 'senderUid', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'roomId', 'messageId', 'message', 'isAnonymous',
+          'senderDisplay', 'senderGrade', 'senderRoom', 'senderUid', 'createdAt'
+        ]) &&
+        isValidRoomId(data.roomId) &&
+        data.roomId == roomId &&
+        isValidId(data.messageId) &&
+        data.messageId == messageId &&
+        data.message is string && data.message.size() >= 1 && data.message.size() <= 250 &&
+        data.isAnonymous is bool &&
+        data.senderDisplay is string && data.senderDisplay.size() >= 1 && data.senderDisplay.size() <= 60 &&
+        data.senderGrade is int && data.senderGrade >= 0 && data.senderGrade <= 6 &&
+        data.senderRoom is int && data.senderRoom >= 0 && data.senderRoom <= 14 &&
+        isValidId(data.senderUid) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidHeart(data) {
+      return data.keys().hasAll(['uid', 'createdAt']) &&
+        data.keys().hasOnly(['uid', 'createdAt']) &&
+        isValidId(data.uid) &&
+        data.uid == request.auth.uid &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidRoomStats(data, roomId) {
+      return data.keys().hasAll([
+          'roomId', 'grade', 'roomNumber', 'isActive',
+          'messageCount', 'lastMessageAt', 'lastRecipient'
+        ]) &&
+        data.keys().hasOnly([
+          'roomId', 'grade', 'roomNumber', 'isActive',
+          'messageCount', 'lastMessageAt', 'lastRecipient'
+        ]) &&
+        isValidRoomId(data.roomId) &&
+        data.roomId == roomId &&
+        isValidGradeRoom(data.roomId, data.grade, data.roomNumber) &&
+        data.isActive is bool && data.isActive == true &&
+        data.messageCount is int && data.messageCount >= 0 &&
+        data.lastMessageAt is timestamp &&
+        data.lastRecipient is string && data.lastRecipient.size() >= 1 && data.lastRecipient.size() <= 60;
+    }
+
+    function isValidSentNote(data, messageId) {
+      return data.keys().hasAll([
+          'messageId', 'roomId', 'grade', 'roomNumber',
+          'recipientName', 'message', 'category', 'isAnonymous', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'messageId', 'roomId', 'grade', 'roomNumber',
+          'recipientName', 'message', 'category', 'isAnonymous', 'attachmentCount', 'createdAt'
+        ]) &&
+        isValidId(data.messageId) && data.messageId == messageId &&
+        isValidRoomId(data.roomId) &&
+        isValidGradeRoom(data.roomId, data.grade, data.roomNumber) &&
+        data.recipientName is string && data.recipientName.size() >= 1 && data.recipientName.size() <= 60 &&
+        data.message is string && data.message.size() >= 1 && data.message.size() <= 400 &&
+        isValidCategory(data.category) &&
+        data.isAnonymous is bool &&
+        (!('attachmentCount' in data) || (data.attachmentCount is int && data.attachmentCount >= 0 && data.attachmentCount <= 3)) &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidUserHeart(data) {
+      return data.keys().hasAll(['roomId', 'messageId', 'createdAt']) &&
+        data.keys().hasOnly(['roomId', 'messageId', 'createdAt']) &&
+        isValidRoomId(data.roomId) &&
+        isValidId(data.messageId) &&
+        data.createdAt is timestamp;
+    }
+
+    match /admins/{adminUid} {
+      allow get: if isOwner(adminUid) && isValidId(adminUid);
+      allow list, create, update, delete: if false;
+    }
+
+    // Boards: /rooms/{roomId}/messages/{messageId} (all, teachers, and 81 classrooms)
+    match /rooms/{roomId}/messages/{messageId} {
+      allow get: if isSignedIn() && isValidRoomId(roomId) && isValidId(messageId);
+      allow list: if isSignedIn() && isValidRoomId(roomId);
+
+      allow create: if isVerifiedUser() &&
+        isValidRoomId(roomId) &&
+        isValidId(messageId) &&
+        isValidMessageShape(incoming(), roomId, request.auth.uid) &&
+        incoming().senderUid == request.auth.uid &&
+        incoming().heartCount == 0 &&
+        ('replyCount' in incoming() && incoming().replyCount == 0) &&
+        incoming().createdAt == request.time;
+
+      allow update: if isVerifiedUser() &&
+        isValidRoomId(roomId) &&
+        isValidId(messageId) &&
+        isValidMessageShape(incoming(), roomId, existing().senderUid) &&
+        incoming().senderUid == existing().senderUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().roomId == existing().roomId &&
+        (
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['heartCount']) &&
+            (
+              (
+                incoming().heartCount == existing().heartCount + 1 &&
+                !exists(/databases/$(database)/documents/rooms/$(roomId)/messages/$(messageId)/hearts/$(request.auth.uid)) &&
+                existsAfter(/databases/$(database)/documents/rooms/$(roomId)/messages/$(messageId)/hearts/$(request.auth.uid))
+              ) ||
+              (
+                incoming().heartCount == existing().heartCount - 1 &&
+                existing().heartCount > 0 &&
+                exists(/databases/$(database)/documents/rooms/$(roomId)/messages/$(messageId)/hearts/$(request.auth.uid)) &&
+                !existsAfter(/databases/$(database)/documents/rooms/$(roomId)/messages/$(messageId)/hearts/$(request.auth.uid))
+              )
+            )
+          ) ||
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['replyCount']) &&
+            (
+              incoming().replyCount == existing().get('replyCount', 0) + 1 ||
+              (
+                existing().get('replyCount', 0) > 0 &&
+                incoming().replyCount == existing().get('replyCount', 0) - 1
+              )
+            )
+          )
+        );
+
+      allow delete: if isVerifiedUser() &&
+        isValidRoomId(roomId) &&
+        isValidId(messageId) &&
+        (existing().senderUid == request.auth.uid || isAdmin());
+
+      // Per-user atomic heart records
+      match /hearts/{userId} {
+        allow get: if isOwner(userId) && isValidRoomId(roomId) && isValidId(messageId) && isValidId(userId);
+        allow list: if false;
+
+        allow create: if isOwner(userId) &&
+          isVerifiedUser() &&
+          isValidRoomId(roomId) &&
+          isValidId(messageId) &&
+          isValidId(userId) &&
+          isValidHeart(incoming()) &&
+          incoming().createdAt == request.time &&
+          !exists(/databases/$(database)/documents/rooms/$(roomId)/messages/$(messageId)/hearts/$(userId)) &&
+          getAfter(/databases/$(database)/documents/rooms/$(roomId)/messages/$(messageId)).data.heartCount ==
+            get(/databases/$(database)/documents/rooms/$(roomId)/messages/$(messageId)).data.heartCount + 1;
+
+        allow delete: if isOwner(userId) &&
+          isVerifiedUser() &&
+          isValidRoomId(roomId) &&
+          isValidId(messageId) &&
+          isValidId(userId) &&
+          exists(/databases/$(database)/documents/rooms/$(roomId)/messages/$(messageId)/hearts/$(userId)) &&
+          getAfter(/databases/$(database)/documents/rooms/$(roomId)/messages/$(messageId)).data.heartCount ==
+            get(/databases/$(database)/documents/rooms/$(roomId)/messages/$(messageId)).data.heartCount - 1;
+
+        allow update: if false;
+      }
+
+      // Post replies subcollection synced atomically with parent replyCount
+      match /replies/{replyId} {
+        allow get: if isSignedIn() && isValidRoomId(roomId) && isValidId(messageId) && isValidId(replyId);
+        allow list: if isSignedIn() && isValidRoomId(roomId) && isValidId(messageId);
+
+        allow create: if isVerifiedUser() &&
+          isValidRoomId(roomId) &&
+          isValidId(messageId) &&
+          isValidId(replyId) &&
+          exists(/databases/$(database)/documents/rooms/$(roomId)/messages/$(messageId)) &&
+          isValidReplyShape(incoming(), roomId, messageId) &&
+          incoming().senderUid == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          getAfter(/databases/$(database)/documents/rooms/$(roomId)/messages/$(messageId)).data.replyCount ==
+            get(/databases/$(database)/documents/rooms/$(roomId)/messages/$(messageId)).data.get('replyCount', 0) + 1;
+
+        allow delete: if isVerifiedUser() &&
+          isValidRoomId(roomId) &&
+          isValidId(messageId) &&
+          isValidId(replyId) &&
+          (existing().senderUid == request.auth.uid || isAdmin()) &&
+          (
+            !exists(/databases/$(database)/documents/rooms/$(roomId)/messages/$(messageId)) ||
+            getAfter(/databases/$(database)/documents/rooms/$(roomId)/messages/$(messageId)).data.replyCount ==
+              get(/databases/$(database)/documents/rooms/$(roomId)/messages/$(messageId)).data.get('replyCount', 0) - 1
+          );
+
+        allow update: if false;
+      }
+    }
+
+    // Board summary directory for sidebar counts & activity timestamps
+    match /roomStats/{roomId} {
+      allow get: if isSignedIn() && isValidRoomId(roomId);
+      allow list: if isSignedIn() && existing().isActive == true;
+
+      allow create: if isVerifiedUser() &&
+        isValidRoomId(roomId) &&
+        isValidRoomStats(incoming(), roomId) &&
+        incoming().messageCount == 1 &&
+        incoming().lastMessageAt == request.time;
+
+      allow update: if isVerifiedUser() &&
+        isValidRoomId(roomId) &&
+        isValidRoomStats(incoming(), roomId) &&
+        (
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['messageCount', 'lastMessageAt', 'lastRecipient']) &&
+            incoming().messageCount == existing().messageCount + 1 &&
+            incoming().lastMessageAt == request.time
+          ) ||
+          (
+            incoming().diff(existing()).affectedKeys().hasOnly(['messageCount']) &&
+            incoming().messageCount == existing().messageCount - 1 &&
+            existing().messageCount > 0
+          ) ||
+          isAdmin()
+        );
+
+      allow delete: if false;
+    }
+
+    // Private per-user sent history (strict PII isolation)
+    match /users/{userId}/sent/{messageId} {
+      allow get: if isOwner(userId) && isValidId(userId) && isValidId(messageId);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+        isVerifiedUser() &&
+        isValidId(userId) &&
+        isValidId(messageId) &&
+        isValidSentNote(incoming(), messageId) &&
+        incoming().createdAt == request.time;
+
+      allow delete: if isOwner(userId) &&
+        isVerifiedUser() &&
+        isValidId(userId) &&
+        isValidId(messageId);
+
+      allow update: if false;
+    }
+
+    // Private per-user heart index for single-query heart state hydration
+    match /users/{userId}/hearts/{heartKey} {
+      allow get: if isOwner(userId) && isValidId(userId) && isValidId(heartKey);
+      allow list: if isOwner(userId);
+
+      allow create: if isOwner(userId) &&
+        isVerifiedUser() &&
+        isValidId(userId) &&
+        isValidId(heartKey) &&
+        isValidUserHeart(incoming()) &&
+        incoming().createdAt == request.time;
+
+      allow delete: if isOwner(userId) &&
+        isVerifiedUser() &&
+        isValidId(userId) &&
+        isValidId(heartKey);
+
+      allow update: if false;
+    }
+  }
+}

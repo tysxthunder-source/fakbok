@@ -1,0 +1,8 @@
+{
+  "name": "ฝากบอก",
+  "description": "บอร์ดฝากบอกออนไลน์ โรงเรียนสมุทรสาครวิทยาลัย (Samutsakhonwittayalai School) พร้อมระบบตอบกลับและคัดกรองคำไม่เหมาะสม/สแปม",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
